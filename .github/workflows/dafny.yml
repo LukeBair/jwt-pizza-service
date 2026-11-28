@@ -1,0 +1,45 @@
+name: Dafny verification
+
+on:
+  push:
+    paths:
+      - 'dafny/**'
+      - 'scripts/dafny-build.sh'
+      - 'src/verified/**'
+      - '.github/workflows/dafny.yml'
+  pull_request:
+    paths:
+      - 'dafny/**'
+      - 'scripts/dafny-build.sh'
+      - 'src/verified/**'
+      - '.github/workflows/dafny.yml'
+  workflow_dispatch:
+
+jobs:
+  verify:
+    name: Verify and check generated JS
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v7
+
+      - name: Setup .NET 8
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Install Dafny 4.11.0
+        run: |
+          dotnet tool install --global dafny --version 4.11.0
+          echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
+
+      - name: Verify, check buggy models, and build the bundle
+        run: scripts/dafny-build.sh --out "$RUNNER_TEMP/core.js"
+
+      - name: Committed src/verified/core.js must match a fresh build
+        run: |
+          if ! diff -u src/verified/core.js "$RUNNER_TEMP/core.js" > "$RUNNER_TEMP/core.diff"; then
+            head -n 40 "$RUNNER_TEMP/core.diff"
+            echo "::error::src/verified/core.js is stale. Run scripts/dafny-build.sh and commit the result."
+            exit 1
+          fi
