@@ -115,3 +115,29 @@ test('DELETE /api/franchise/:franchiseId/store/:storeId deletes a store', async 
     const res = await request(app).delete(`/api/franchise/${franchiseID}/store/${store.body.id}`).set('Authorization', `Bearer ${adminAuthToken}`);
     expect(res.status).toBe(200);
 });
+
+test('DELETE /api/franchise/:franchiseId returns 401 when anonymous', async () => {
+    const franchise = await createFranchise();
+    const franchiseID = franchise.body.id;
+    const res = await request(app).delete(`/api/franchise/${franchiseID}`);
+    expect(res.status).toBe(401);
+
+    // The franchise must still exist.
+    const list = await request(app).get('/api/franchise').query({ name: franchise.body.name });
+    expect(list.body.franchises.map((f) => f.id)).toContain(franchiseID);
+    await deleteFranchise(franchiseID);
+});
+
+test('DELETE /api/franchise/:franchiseId returns 403 for a diner', async () => {
+    const franchise = await createFranchise();
+    const franchiseID = franchise.body.id;
+    const res = await request(app).delete(`/api/franchise/${franchiseID}`).set('Authorization', `Bearer ${testUserAuthToken}`);
+    expect(res.status).toBe(403);
+    await deleteFranchise(franchiseID);
+});
+
+test('GET /api/franchise clamps negative paging values', async () => {
+    const res = await request(app).get('/api/franchise').query({ page: -3, limit: -1 });
+    expect(res.status).toBe(200);
+    expect(res.body.franchises.length).toBeLessThanOrEqual(1);
+});

@@ -35,3 +35,25 @@ test('login', async () => {
 function expectValidJwt(potentialJwt) {
     expect(potentialJwt).toMatch(/^[a-zA-Z0-9\-_]*\.[a-zA-Z0-9\-_]*\.[a-zA-Z0-9\-_]*$/);
 }
+
+test('login without a password fails', async () => {
+    const noPassword = await request(app).put('/api/auth').send({ email: testUser.email });
+    expect(noPassword.status).toBeGreaterThanOrEqual(400);
+    expect(noPassword.body.token).toBeUndefined();
+
+    const emptyPassword = await request(app).put('/api/auth').send({ email: testUser.email, password: '' });
+    expect(emptyPassword.status).toBeGreaterThanOrEqual(400);
+    expect(emptyPassword.body.token).toBeUndefined();
+});
+
+test('login with a wrong password fails', async () => {
+    const res = await request(app).put('/api/auth').send({ email: testUser.email, password: 'wrong' });
+    expect(res.status).toBe(404);
+});
+
+test('malformed tokens are not authenticated', async () => {
+    for (const token of ['garbage', 'a.b', 'a..c', 'a.b.']) {
+        const res = await request(app).get('/api/user/me').set('Authorization', `Bearer ${token}`);
+        expect(res.status).toBe(401);
+    }
+});

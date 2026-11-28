@@ -1,5 +1,6 @@
 const express = require('express');
-const { DB, Role } = require('../database/database.js');
+const { DB } = require('../database/database.js');
+const verified = require('../verified');
 const { authRouter } = require('./authRouter.js');
 const { StatusCodeError, asyncHandler } = require('../endpointHelper.js');
 
@@ -59,7 +60,7 @@ franchiseRouter.docs = [
 franchiseRouter.get(
   '/',
   asyncHandler(async (req, res) => {
-    const [franchises, more] = await DB.getFranchises(req.user, req.query.page, req.query.limit, req.query.name);
+    const [franchises, more] = await DB.getFranchises(req.user, verified.clampPage(req.query.page), verified.clampLimit(req.query.limit), req.query.name);
     res.json({ franchises, more });
   })
 );
@@ -71,7 +72,7 @@ franchiseRouter.get(
   asyncHandler(async (req, res) => {
     let result = [];
     const userId = Number(req.params.userId);
-    if (req.user.id === userId || req.user.isRole(Role.Admin)) {
+    if (verified.canViewUserFranchises(req.user, userId)) {
       result = await DB.getUserFranchises(userId);
     }
 
@@ -84,7 +85,7 @@ franchiseRouter.post(
   '/',
   authRouter.authenticateToken,
   asyncHandler(async (req, res) => {
-    if (!req.user.isRole(Role.Admin)) {
+    if (!verified.canCreateFranchise(req.user)) {
       throw new StatusCodeError('unable to create a franchise', 403);
     }
 
@@ -96,7 +97,12 @@ franchiseRouter.post(
 // deleteFranchise
 franchiseRouter.delete(
   '/:franchiseId',
+  authRouter.authenticateToken,
   asyncHandler(async (req, res) => {
+    if (!verified.canDeleteFranchise(req.user)) {
+      throw new StatusCodeError('unable to delete a franchise', 403);
+    }
+
     const franchiseId = Number(req.params.franchiseId);
     await DB.deleteFranchise(franchiseId);
     res.json({ message: 'franchise deleted' });
@@ -110,7 +116,7 @@ franchiseRouter.post(
   asyncHandler(async (req, res) => {
     const franchiseId = Number(req.params.franchiseId);
     const franchise = await DB.getFranchise({ id: franchiseId });
-    if (!franchise || (!req.user.isRole(Role.Admin) && !franchise.admins.some((admin) => admin.id === req.user.id))) {
+    if (!verified.canManageStore(req.user, franchise)) {
       throw new StatusCodeError('unable to create a store', 403);
     }
 
@@ -125,7 +131,7 @@ franchiseRouter.delete(
   asyncHandler(async (req, res) => {
     const franchiseId = Number(req.params.franchiseId);
     const franchise = await DB.getFranchise({ id: franchiseId });
-    if (!franchise || (!req.user.isRole(Role.Admin) && !franchise.admins.some((admin) => admin.id === req.user.id))) {
+    if (!verified.canManageStore(req.user, franchise)) {
       throw new StatusCodeError('unable to delete a store', 403);
     }
 

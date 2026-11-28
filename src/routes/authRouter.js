@@ -3,6 +3,7 @@ const jwt = require('jsonwebtoken');
 const config = require('../config.js');
 const { asyncHandler } = require('../endpointHelper.js');
 const { DB, Role } = require('../database/database.js');
+const verified = require('../verified');
 
 const authRouter = express.Router();
 
@@ -74,6 +75,9 @@ authRouter.put(
   '/',
   asyncHandler(async (req, res) => {
     const { email, password } = req.body;
+    if (!email || !verified.passwordProvided(password)) {
+      return res.status(400).json({ message: 'email and password are required' });
+    }
     const user = await DB.getUser(email, password);
     const auth = await setAuth(user);
     res.json({ user: user, token: auth });

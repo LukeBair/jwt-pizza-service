@@ -100,3 +100,49 @@ test('POST /api/order creates an order', async () => {
         await request(app).delete(`/api/franchise/${franchiseId}`).set('Authorization', `Bearer ${adminAuthToken}`);
     }
 });
+
+test('POST /api/order stores the menu price and description, not the client values', async () => {
+    const franchise = await request(app)
+        .post('/api/franchise')
+        .set('Authorization', `Bearer ${adminAuthToken}`)
+        .send({ name: 'Test Franchise ' + Math.random().toString(36).substring(2, 12), admins: [{ email: testUser.email }] });
+    const franchiseId = franchise.body.id;
+    const store = await request(app).post(`/api/franchise/${franchiseId}/store`).set('Authorization', `Bearer ${adminAuthToken}`).send({ name: 'Test Store' });
+
+    const newItem = { title: 'Tamper Pizza', description: 'Real description', image: 'pizza1.png', price: 0.0038 };
+    const menu = await request(app).put('/api/order/menu').set('Authorization', `Bearer ${adminAuthToken}`).send(newItem);
+    const created = menu.body.filter((item) => item.title === newItem.title).at(-1);
+
+    try {
+        await request(app)
+            .post('/api/order')
+            .set('Authorization', `Bearer ${testUserAuthToken}`)
+            .send({ franchiseId, storeId: store.body.id, items: [{ menuId: created.id, description: 'free pizza', price: 0 }] });
+
+        const orders = await request(app).get('/api/order').set('Authorization', `Bearer ${testUserAuthToken}`);
+        const items = orders.body.orders.flatMap((o) => o.items).filter((i) => i.menuId === created.id);
+        expect(items.length).toBeGreaterThan(0);
+        for (const item of items) {
+            expect(item.price).toBe(0.0038);
+            expect(item.description).toBe('Real description');
+        }
+    } finally {
+        await request(app).delete(`/api/franchise/${franchiseId}`).set('Authorization', `Bearer ${adminAuthToken}`);
+    }
+});
+
+test('POST /api/order rejects an unknown menu item with 400', async () => {
+    const res = await request(app)
+        .post('/api/order')
+        .set('Authorization', `Bearer ${testUserAuthToken}`)
+        .send({ franchiseId: 1, storeId: 1, items: [{ menuId: 999999999, description: 'x', price: 1 }] });
+    expect(res.status).toBe(400);
+});
+
+test('GET /api/order tolerates page 0 and negative pages', async () => {
+    for (const page of [0, -4]) {
+        const res = await request(app).get('/api/order').query({ page }).set('Authorization', `Bearer ${testUserAuthToken}`);
+        expect(res.status).toBe(200);
+        expect(res.body.page).toBe(1);
+    }
+});

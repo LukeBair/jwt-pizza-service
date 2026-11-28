@@ -5,6 +5,7 @@ const { StatusCodeError } = require('../endpointHelper.js');
 const { Role } = require('../model/model.js');
 const dbModel = require('./dbModel.js');
 const logger = require('../logger.js');
+const verified = require('../verified');
 class DB {
   constructor() {
     this.initialized = this.initializeDatabase();
@@ -61,32 +62,54 @@ class DB {
     try {
       const userResult = await this.query(connection, `SELECT * FROM user WHERE email=?`, [email]);
       const user = userResult[0];
-      if (!user || (password && !(await bcrypt.compare(password, user.password)))) {
+      if (!user) {
+        throw new StatusCodeError('unknown user', 404);
+      }
+      // A missing or empty password never skips the hash check.
+      const hashMatches = verified.passwordProvided(password) && (await bcrypt.compare(password, user.password));
+      if (!verified.loginAllowed(password, hashMatches)) {
         throw new StatusCodeError('unknown user', 404);
       }
 
-      const roleResult = await this.query(connection, `SELECT * FROM userRole WHERE userId=?`, [user.id]);
-      const roles = roleResult.map((r) => {
-        return { objectId: r.objectId || undefined, role: r.role };
-      });
-
-      return { ...user, roles: roles, password: undefined };
+      return await this.withRoles(connection, user);
     } finally {
       connection.end();
     }
   }
 
-  async getUsers(page = 0, limit = 10, nameFilter = '*') {
+  // Look up a user by id without a password (for callers that already authenticated).
+  async getUserById(userId) {
     const connection = await this.getConnection();
     try {
-      const offset = page * limit;
+      const userResult = await this.query(connection, `SELECT * FROM user WHERE id=?`, [userId]);
+      if (!userResult[0]) {
+        throw new StatusCodeError('unknown user', 404);
+      }
+      return await this.withRoles(connection, userResult[0]);
+    } finally {
+      connection.end();
+    }
+  }
+
+  async withRoles(connection, user) {
+    const roleResult = await this.query(connection, `SELECT * FROM userRole WHERE userId=?`, [user.id]);
+    const roles = roleResult.map((r) => {
+      return { objectId: r.objectId || undefined, role: r.role };
+    });
+
+    return { ...user, roles: roles, password: undefined };
+  }
+
+  async getUsers(page = 0, limit = 10, nameFilter = '*') {
+    page = verified.clampPage(page);
+    limit = verified.clampLimit(limit);
+    const connection = await this.getConnection();
+    try {
+      const offset = verified.offset0(page, limit);
       nameFilter = nameFilter.replace(/\*/g, '%');
 
-      let users = await this.query(connection, `SELECT id, name, email FROM user WHERE name LIKE ? ORDER BY id LIMIT ${limit + 1} OFFSET ${offset}`, [nameFilter]);
-      const more = users.length > limit;
-      if (more) {
-        users = users.slice(0, limit);
-      }
+      const fetched = await this.query(connection, `SELECT id, name, email FROM user WHERE name LIKE ? ORDER BY id LIMIT ${limit + 1} OFFSET ${offset}`, [nameFilter]);
+      const [users, more] = verified.splitPage(fetched, limit);
 
       for (const user of users) {
         const roleResult = await this.query(connection, `SELECT role, objectId FROM userRole WHERE userId=?`, [user.id]);
@@ -141,7 +164,7 @@ class DB {
         const query = `UPDATE user SET ${params.join(', ')} WHERE id=${userId}`;
         await this.query(connection, query);
       }
-      return this.getUser(email, password);
+      return this.getUserById(userId);
     } finally {
       connection.end();
     }
@@ -149,6 +172,9 @@ class DB {
 
   async loginUser(userId, token) {
     token = this.getTokenSignature(token);
+    if (token === null) {
+      throw new StatusCodeError('malformed token', 400);
+    }
     const connection = await this.getConnection();
     try {
       await this.query(connection, `INSERT INTO auth (token, userId) VALUES (?, ?) ON DUPLICATE KEY UPDATE token=token`, [token, userId]);
@@ -159,6 +185,9 @@ class DB {
 
   async isLoggedIn(token) {
     token = this.getTokenSignature(token);
+    if (token === null) {
+      return false;
+    }
     const connection = await this.getConnection();
     try {
       const authResult = await this.query(connection, `SELECT userId FROM auth WHERE token=?`, [token]);
@@ -170,6 +199,9 @@ class DB {
 
   async logoutUser(token) {
     token = this.getTokenSignature(token);
+    if (token === null) {
+      return;
+    }
     const connection = await this.getConnection();
     try {
       await this.query(connection, `DELETE FROM auth WHERE token=?`, [token]);
@@ -179,6 +211,7 @@ class DB {
   }
 
   async getOrders(user, page = 1) {
+    page = verified.clampPage1(page);
     const connection = await this.getConnection();
     try {
       const offset = this.getOffset(page, config.db.listPerPage);
@@ -196,13 +229,18 @@ class DB {
   async addDinerOrder(user, order) {
     const connection = await this.getConnection();
     try {
+      // Price and description come from the menu table, never from the client.
+      const menuRows = await this.query(connection, `SELECT id, description, price FROM menu`);
+      const priced = verified.priceItems(order.items, menuRows);
+      if (!priced.ok) {
+        throw new StatusCodeError('unknown menu item', 400);
+      }
       const orderResult = await this.query(connection, `INSERT INTO dinerOrder (dinerId, franchiseId, storeId, date) VALUES (?, ?, ?, now())`, [user.id, order.franchiseId, order.storeId]);
       const orderId = orderResult.insertId;
-      for (const item of order.items) {
-        const menuId = await this.getID(connection, 'id', item.menuId, 'menu');
-        await this.query(connection, `INSERT INTO orderItem (orderId, menuId, description, price) VALUES (?, ?, ?, ?)`, [orderId, menuId, item.description, item.price]);
+      for (const item of priced.items) {
+        await this.query(connection, `INSERT INTO orderItem (orderId, menuId, description, price) VALUES (?, ?, ?, ?)`, [orderId, item.menuId, item.description, item.price]);
       }
-      return { ...order, id: orderId };
+      return { ...order, items: priced.items, id: orderId };
     } finally {
       connection.end();
     }
@@ -252,18 +290,16 @@ class DB {
   }
 
   async getFranchises(authUser, page = 0, limit = 10, nameFilter = '*') {
+    page = verified.clampPage(page);
+    limit = verified.clampLimit(limit);
     const connection = await this.getConnection();
 
-    const offset = page * limit;
+    const offset = verified.offset0(page, limit);
     nameFilter = nameFilter.replace(/\*/g, '%');
 
     try {
-      let franchises = await this.query(connection, `SELECT id, name FROM franchise WHERE name LIKE ? LIMIT ${limit + 1} OFFSET ${offset}`, [nameFilter]);
-
-      const more = franchises.length > limit;
-      if (more) {
-        franchises = franchises.slice(0, limit);
-      }
+      const fetched = await this.query(connection, `SELECT id, name FROM franchise WHERE name LIKE ? LIMIT ${limit + 1} OFFSET ${offset}`, [nameFilter]);
+      const [franchises, more] = verified.splitPage(fetched, limit);
 
       for (const franchise of franchises) {
         if (authUser?.isRole(Role.Admin)) {
@@ -329,16 +365,14 @@ class DB {
     }
   }
 
+  // 1-based page offset; never negative (page < 1 is treated as page 1).
   getOffset(currentPage = 1, listPerPage) {
-    return (currentPage - 1) * [listPerPage];
+    return verified.offset1(currentPage, listPerPage);
   }
 
+  // The JWT signature, or null for a malformed token.
   getTokenSignature(token) {
-    const parts = token.split('.');
-    if (parts.length > 2) {
-      return parts[2];
-    }
-    return '';
+    return verified.tokenSignature(token);
   }
 
   async query(connection, sql, params) {

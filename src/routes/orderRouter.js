@@ -1,6 +1,7 @@
 const express = require('express');
 const config = require('../config.js');
-const { Role, DB } = require('../database/database.js');
+const { DB } = require('../database/database.js');
+const verified = require('../verified');
 const { authRouter } = require('./authRouter.js');
 const metrics = require('../metrics.js');
 const logger = require('../logger.js');
@@ -55,7 +56,7 @@ orderRouter.put(
   '/menu',
   authRouter.authenticateToken,
   asyncHandler(async (req, res) => {
-    if (!req.user.isRole(Role.Admin)) {
+    if (!verified.canAddMenuItem(req.user)) {
       throw new StatusCodeError('unable to add menu item', 403);
     }
 
@@ -92,7 +93,7 @@ orderRouter.post(
     const latency = Date.now() - start;
     logger.factoryLogger({ url: `${config.factory.url}/api/order`, statusCode: r.status, latency, reqBody: factoryReq, resBody: j });
     if (r.ok) {
-      metrics.pizzaPurchase(true, latency, order.items.length, order.items.reduce((sum, i) => sum + i.price, 0));
+      metrics.pizzaPurchase(true, latency, order.items.length, verified.orderTotal(order.items));
       res.send({ order, followLinkToEndChaos: j.reportUrl, jwt: j.jwt });
     } else {
       metrics.pizzaPurchase(false, latency, 0, 0);

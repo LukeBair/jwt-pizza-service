@@ -1,7 +1,8 @@
 const express = require('express');
 const { asyncHandler } = require('../endpointHelper.js');
-const { DB, Role } = require('../database/database.js');
+const { DB } = require('../database/database.js');
 const { authRouter, setAuth } = require('./authRouter.js');
+const verified = require('../verified');
 
 const userRouter = express.Router();
 
@@ -66,7 +67,7 @@ userRouter.put(
     const { name, email, password } = req.body;
     const userId = Number(req.params.userId);
     const user = req.user;
-    if (user.id !== userId && !user.isRole(Role.Admin)) {
+    if (!verified.canUpdateUser(user, userId)) {
       return res.status(403).json({ message: 'unauthorized' });
     }
 
@@ -81,7 +82,7 @@ userRouter.delete(
   '/:userId',
   authRouter.authenticateToken,
   asyncHandler(async (req, res) => {
-    if (!req.user.isRole(Role.Admin)) {
+    if (!verified.canDeleteUser(req.user)) {
       return res.status(403).json({ message: 'unauthorized' });
     }
 
@@ -95,12 +96,12 @@ userRouter.get(
     '/',
     authRouter.authenticateToken,
     asyncHandler(async (req, res) => {
-        if (!req.user.isRole(Role.Admin)) {
+        if (!verified.canListUsers(req.user)) {
             return res.status(403).json({ message: 'unauthorized' });
         }
 
-        const page = Math.max(0, Number(req.query.page) || 0);
-        const limit = Math.min(1000, Math.max(1, Number(req.query.limit) || 10));
+        const page = verified.clampPage(req.query.page);
+        const limit = verified.clampLimit(Number(req.query.limit) || undefined);
         const [users, more] = await DB.getUsers(page, limit, req.query.name || '*');
         res.json({ users, more });
     }),
