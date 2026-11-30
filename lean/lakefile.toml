@@ -1,0 +1,13 @@
+name = "VerifiedCore"
+version = "0.1.0"
+defaultTargets = ["verified_core"]
+
+[leanOptions]
+autoImplicit = false
+
+[[lean_lib]]
+name = "VerifiedCore"
+
+[[lean_exe]]
+name = "verified_core"
+root = "Main"
