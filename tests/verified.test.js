@@ -1,4 +1,4 @@
-// Unit tests for the adapter around the verified Dafny core. No database needed.
+// Unit tests for the adapter around the verified Lean core. No database needed.
 const v = require('../src/verified');
 
 const admin = { id: 1, roles: [{ role: 'admin' }] };
@@ -189,5 +189,53 @@ describe('orders', () => {
 
   test('invalid menu prices are rejected at the boundary', () => {
     expect(() => v.priceItems([{ menuId: 1 }], [{ id: 1, description: 'x', price: -1 }])).toThrow(RangeError);
+  });
+});
+
+describe('Lean process client', () => {
+  const { _internals } = require('../src/verified/client');
+
+  test('one long-lived process serves many calls', () => {
+    v.clampPage(1);
+    const pid = _internals.pid();
+    for (let i = 0; i < 50; i++) expect(v.clampPage(i)).toBe(i);
+    expect(_internals.pid()).toBe(pid);
+  });
+
+  test('a killed process is respawned and the call retried', () => {
+    v.clampPage(1);
+    const pid = _internals.pid();
+    _internals.kill();
+    expect(v.clampLimit(5)).toBe(5);
+    expect(_internals.pid()).not.toBe(pid);
+  });
+
+  test('non-integer ids never match each other or a real id', () => {
+    expect(v.canUpdateUser({ id: 'abc', roles: [] }, NaN)).toBe(false);
+    expect(v.canUpdateUser({ id: 5, roles: [] }, undefined)).toBe(false);
+    expect(v.canViewUserFranchises({ id: NaN, roles: [] }, NaN)).toBe(false);
+  });
+
+  test('huge and non-finite paging inputs saturate instead of breaking JSON', () => {
+    expect(v.clampPage('1e300')).toBe(1000000);
+    expect(v.clampPage('-1e300')).toBe(0);
+    expect(v.clampLimit('Infinity')).toBe(10);
+    expect(v.offset0(1e300, 10)).toBe(1000000 * 10);
+  });
+
+  test('unicode strings round-trip, including astral characters', () => {
+    expect(v.tokenSignature('a.b.sïg😀')).toBe('sïg😀');
+  });
+
+  test('ill-formed UTF-16 tokens are rejected, not silently altered', () => {
+    expect(v.tokenSignature('a.b.\ud800x')).toBeNull();
+  });
+
+  test('splitPage keeps row identity and order', () => {
+    const rows = [{ b: 1, a: 2 }, { z: new Date(0) }, { n: 3 }];
+    const [page, more] = v.splitPage(rows, 2);
+    expect(page[0]).toBe(rows[0]);
+    expect(page[1]).toBe(rows[1]);
+    expect(more).toBe(true);
   });
 });

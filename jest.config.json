@@ -11,6 +11,7 @@
     },
     "coveragePathIgnorePatterns": [
         "/node_modules/",
-        "src/verified/core.js"
-    ]
+        "tests/leanSetup.js"
+    ],
+    "globalSetup": "<rootDir>/tests/leanSetup.js"
 }
