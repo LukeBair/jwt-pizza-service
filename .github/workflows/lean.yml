@@ -1,0 +1,47 @@
+name: Lean verification
+
+on:
+  push:
+    paths:
+      - 'lean/**'
+      - 'scripts/lean-build.sh'
+      - 'src/verified/**'
+      - 'tests/verified.test.js'
+      - '.github/workflows/lean.yml'
+  pull_request:
+    paths:
+      - 'lean/**'
+      - 'scripts/lean-build.sh'
+      - 'src/verified/**'
+      - 'tests/verified.test.js'
+      - '.github/workflows/lean.yml'
+  workflow_dispatch:
+
+jobs:
+  verify:
+    name: Check proofs, buggy models, and adapter tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v7
+
+      - name: Install elan (toolchain version comes from lean/lean-toolchain)
+        uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: lean
+          auto-config: false
+          build: false
+          test: false
+          lint: false
+
+      - name: Build, check proofs, audit axioms, and check buggy models
+        run: scripts/lean-build.sh
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Adapter tests (no database needed)
+        run: |
+          npm ci
+          npx jest tests/verified.test.js --coverage=false
