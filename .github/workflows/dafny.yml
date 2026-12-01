@@ -33,6 +33,12 @@ jobs:
           dotnet tool install --global dafny --version 4.11.0
           echo "$HOME/.dotnet/tools" >> "$GITHUB_PATH"
 
+      - name: Install Z3 4.12.1 (the dotnet tool does not bundle a solver)
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/z3.zip" https://github.com/Z3Prover/z3/releases/download/z3-4.12.1/z3-4.12.1-x64-glibc-2.35.zip
+          unzip -q "$RUNNER_TEMP/z3.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/z3-4.12.1-x64-glibc-2.35/bin" >> "$GITHUB_PATH"
+
       - name: Verify, check buggy models, and build the bundle
         run: scripts/dafny-build.sh --out "$RUNNER_TEMP/core.js"
 
