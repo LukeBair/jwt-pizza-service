@@ -61,19 +61,37 @@ class DB {
     try {
       const userResult = await this.query(connection, `SELECT * FROM user WHERE email=?`, [email]);
       const user = userResult[0];
-      if (!user || (password && !(await bcrypt.compare(password, user.password)))) {
+      // Always verify the password: a missing or empty password never skips the hash check.
+      if (!user || typeof password !== 'string' || password.length === 0 || !(await bcrypt.compare(password, user.password))) {
         throw new StatusCodeError('unknown user', 404);
       }
-
-      const roleResult = await this.query(connection, `SELECT * FROM userRole WHERE userId=?`, [user.id]);
-      const roles = roleResult.map((r) => {
-        return { objectId: r.objectId || undefined, role: r.role };
-      });
-
-      return { ...user, roles: roles, password: undefined };
+      return await this.withRoles(connection, user);
     } finally {
       connection.end();
     }
+  }
+
+  // Internal lookup by id, used after a profile update. Never use it to authenticate.
+  async getUserById(userId) {
+    const connection = await this.getConnection();
+    try {
+      const userResult = await this.query(connection, `SELECT * FROM user WHERE id=?`, [userId]);
+      const user = userResult[0];
+      if (!user) {
+        throw new StatusCodeError('unknown user', 404);
+      }
+      return await this.withRoles(connection, user);
+    } finally {
+      connection.end();
+    }
+  }
+
+  async withRoles(connection, user) {
+    const roleResult = await this.query(connection, `SELECT * FROM userRole WHERE userId=?`, [user.id]);
+    const roles = roleResult.map((r) => {
+      return { objectId: r.objectId || undefined, role: r.role };
+    });
+    return { ...user, roles: roles, password: undefined };
   }
 
   async getUsers(page = 0, limit = 10, nameFilter = '*') {
@@ -141,7 +159,7 @@ class DB {
         const query = `UPDATE user SET ${params.join(', ')} WHERE id=${userId}`;
         await this.query(connection, query);
       }
-      return this.getUser(email, password);
+      return this.getUserById(userId);
     } finally {
       connection.end();
     }
