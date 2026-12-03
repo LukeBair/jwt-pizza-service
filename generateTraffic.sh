@@ -49,11 +49,6 @@ order() { # token count
     t=$(login d@jwt.com diner); order "$t" 1; sleep 20; logout "$t"
   done ) & PIDS+=($!)
 
-# Order 21 pizzas (factory failure) every ~60s
-( while true; do
-    t=$(login d@jwt.com diner); order "$t" 21; sleep 60; logout "$t"
-  done ) & PIDS+=($!)
-
 # Register random user (POST) then logout (DELETE) every ~45s; includes PUT via login
 ( while true; do
     n="u$RANDOM$RANDOM"
